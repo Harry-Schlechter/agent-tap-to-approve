@@ -83,6 +83,20 @@ Example for Claude Code / Claude Desktop (`claude_desktop_config.json` or equiva
 
 Then tell your agent (in its system prompt / instructions) when to use it — e.g. "Before spending money, submitting an order, or signing up for an account on the user's behalf, call `request_human_presence` and wait for approval."
 
+### 5. Tell the agent what to expect — this matters more than it sounds like
+
+An agent that doesn't know this gate exists will treat the wait as an error and either retry in a loop or report a false failure, even though the gate worked correctly. Put something like this in its instructions, next to wherever you tell it to call the tool:
+
+> Calling `request_human_presence` will make the tool call hang for up to several minutes while a human taps a notification on their phone. **This is expected, not a failure or a timeout to retry past.** Do not call it again while waiting. Do not ask the human to "approve" it through this chat — a chat message does nothing here; only the phone tap counts, and that's deliberate. Just wait for the call to return, then act on the verdict it gives you. If it comes back denied (including after a timeout), stop and tell the human plainly that it was denied — don't retry, and don't look for another way to do the same thing.
+
+If you wire several distinct actions behind the gate (e.g. one tier for "any purchase," another for "irreversible account changes"), tell the agent that too — otherwise a correctly-denied low-stakes action and a correctly-denied high-stakes one look identical to it, and it won't know whether retrying with a smaller version of the same request is reasonable or exactly the kind of workaround this exists to prevent.
+
+## Enforcing it in code instead of trusting the agent to call it
+
+`request_human_presence` is a tool the agent *chooses* to call — which means a sufficiently broken or adversarially-prompted agent could simply not call it before doing the thing you wanted gated. For a stronger guarantee, enforce the gate in a `before_tool_call`-style hook on the host side (if your agent framework has one) so a specific action is intercepted and paused *regardless* of whether the agent decided to ask first.
+
+This repo's `src/requests.ts`, `src/ntfy.ts`, and `src/callbackServer.ts` are usable directly as a library (not just through the MCP server) for exactly this: import `RequestStore`, `publishApprovalRequest`, and `startCallbackServer` into your own hook code, construct one shared `RequestStore` when your host process starts, and call `store.create(action)` / `await wait(timeoutMs)` from inside the hook itself. See [`examples/openclaw-policy-hook.ts`](examples/openclaw-policy-hook.ts) for a real example gating specific domains in an agent's browser tool.
+
 ## Tools exposed
 
 ### `request_human_presence`
