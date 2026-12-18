@@ -1,0 +1,39 @@
+{
+  "name": "agent-tap-to-approve",
+  "version": "0.1.0",
+  "description": "MCP server that gates a consequential AI agent action behind a real human tapping a push notification on their phone -- works with any MCP-speaking agent.",
+  "type": "module",
+  "bin": {
+    "agent-tap-to-approve": "./dist/cli.js"
+  },
+  "main": "./dist/server.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js",
+    "test": "node --test dist/test/*.test.js"
+  },
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "human-in-the-loop",
+    "approval",
+    "ntfy",
+    "push-notification"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "@types/node": "^22.10.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
