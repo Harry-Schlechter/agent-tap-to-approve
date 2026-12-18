@@ -4,7 +4,7 @@
   "description": "MCP server that gates a consequential AI agent action behind a real human tapping a push notification on their phone -- works with any MCP-speaking agent.",
   "type": "module",
   "bin": {
-    "agent-tap-to-approve": "./dist/cli.js"
+    "agent-tap-to-approve": "dist/cli.js"
   },
   "main": "./dist/server.js",
   "files": [
