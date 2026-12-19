@@ -17,7 +17,7 @@ export interface Config {
 }
 
 interface PersistedKeys {
-  serverSecret: string; // base64
+  serverSecret: string; // base64url
   privateKeyPem: string;
   publicKeyPem: string;
 }
@@ -36,7 +36,7 @@ function loadOrCreateKeys(): PersistedKeys {
   }
   const { publicKeyPem, privateKeyPem } = generateSigningKeyPair();
   const keys: PersistedKeys = {
-    serverSecret: randomBytes(32).toString('base64'),
+    serverSecret: randomBytes(32).toString('base64url'),
     privateKeyPem,
     publicKeyPem,
   };
@@ -64,7 +64,7 @@ export function loadConfig(): Config {
     callbackBaseUrl: required('ATTA_CALLBACK_BASE_URL').replace(/\/$/, ''),
     callbackPort,
     defaultTimeoutMs: Number(process.env.ATTA_DEFAULT_TIMEOUT_MS ?? 10 * 60 * 1000),
-    serverSecret: Buffer.from(keys.serverSecret, 'base64'),
+    serverSecret: Buffer.from(keys.serverSecret, 'base64url'),
     privateKeyPem: keys.privateKeyPem,
     publicKeyPem: keys.publicKeyPem,
   };

@@ -6,7 +6,7 @@ export interface NtfyConfig {
 
 /** Publishes an approve/deny push notification with tap-to-resolve action buttons. */
 export async function publishApprovalRequest(cfg: NtfyConfig, opts: { title: string; message: string; approveUrl: string; denyUrl: string }): Promise<void> {
-  const url = `${cfg.baseUrl.replace(/\/$/, '')}/${encodeURIComponent(cfg.topic)}`;
+  const url = cfg.baseUrl.replace(/\/$/, '');
   const actions = [
     { action: 'http', label: 'Approve', url: opts.approveUrl, method: 'GET', clear: true },
     { action: 'http', label: 'Deny', url: opts.denyUrl, method: 'GET', clear: true },

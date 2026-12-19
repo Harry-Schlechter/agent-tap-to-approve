@@ -2,7 +2,18 @@ import { createHmac, randomBytes, generateKeyPairSync, sign as edSign, verify as
 
 /** Binds a request to its exact action payload so a resolved verdict can never be replayed against a different action. */
 export function actionHash(serverSecret: Buffer, action: unknown): string {
-  return createHmac('sha256', serverSecret).update(JSON.stringify(action)).digest('hex');
+  return createHmac('sha256', serverSecret).update(stableStringify(action)).digest('hex');
+}
+
+/** JSON.stringify with object keys sorted recursively, so semantically identical payloads
+ *  (e.g. {a:1,b:2} vs {b:2,a:1}) always hash the same regardless of key insertion order. */
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const keys = Object.keys(value as Record<string, unknown>).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify((value as Record<string, unknown>)[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
 }
 
 export function randomToken(bytes = 32): string {

@@ -10,10 +10,11 @@ interface PendingRequest {
   actionHash: string;
   approveToken: string;
   denyToken: string;
-  status: 'pending' | 'resolved' | 'expired';
+  status: 'pending' | 'resolved' | 'expired' | 'cancelled';
   createdAt: number;
   settled?: Settled; // set as soon as a decision lands, even before anyone calls wait()
   notify?: (settled: Settled) => void; // set only while wait() has a live listener
+  timer?: NodeJS.Timeout; // the pending timeout from wait(), cleared on early resolution/cancellation
 }
 
 /** Holds requests awaiting a tap. Each request's tokens are single-use: the first valid callback wins, every later one is ignored. */
@@ -58,6 +59,7 @@ export class RequestStore {
           resolvePromise(this.sealVerdict(id, hash, 'denied'));
         }, timeoutMs);
         timer.unref?.();
+        record.timer = timer;
       });
 
     return { id, approveToken, denyToken, wait };
@@ -74,10 +76,21 @@ export class RequestStore {
     if (!decision) return false;
 
     record.status = 'resolved';
+    if (record.timer) clearTimeout(record.timer);
     this.requests.delete(id); // invalidate both tokens immediately -- a replay of either URL now hits the "unknown" branch above
     const settled = this.sealVerdict(id, record.actionHash, decision);
     record.settled = settled;
     record.notify?.(settled);
+    return true;
+  }
+
+  /** Cancels a still-pending request (e.g. the underlying tool call was itself aborted). A later callback for this id is ignored. */
+  cancel(id: string): boolean {
+    const record = this.requests.get(id);
+    if (!record || record.status !== 'pending') return false;
+    record.status = 'cancelled';
+    if (record.timer) clearTimeout(record.timer);
+    this.requests.delete(id);
     return true;
   }
 
