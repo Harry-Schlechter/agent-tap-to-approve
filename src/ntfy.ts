@@ -27,3 +27,24 @@ export async function publishApprovalRequest(cfg: NtfyConfig, opts: { title: str
   });
   if (!res.ok) throw new Error(`ntfy publish failed: ${res.status} ${await res.text().catch(() => '')}`);
 }
+
+/** Publishes a plain, buttonless follow-up notification confirming the outcome of a tap --
+ *  ntfy's action buttons give no visual feedback on their own when pressed, so callers that
+ *  want the human to see "Approved"/"Denied" land should send this right after `wait()` resolves. */
+export async function publishConfirmation(cfg: NtfyConfig, opts: { title: string; message: string }): Promise<void> {
+  const url = cfg.baseUrl.replace(/\/$/, '');
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cfg.authToken ? { Authorization: `Bearer ${cfg.authToken}` } : {}),
+    },
+    body: JSON.stringify({
+      topic: cfg.topic,
+      title: opts.title,
+      message: opts.message,
+      priority: 2,
+    }),
+  });
+  if (!res.ok) throw new Error(`ntfy publish failed: ${res.status} ${await res.text().catch(() => '')}`);
+}

@@ -13,7 +13,7 @@
 
 import fs from "node:fs";
 import { RequestStore } from "agent-tap-to-approve/dist/requests.js";
-import { publishApprovalRequest } from "agent-tap-to-approve/dist/ntfy.js";
+import { publishApprovalRequest, publishConfirmation } from "agent-tap-to-approve/dist/ntfy.js";
 import { startCallbackServer } from "agent-tap-to-approve/dist/callbackServer.js";
 import { generateSigningKeyPair, randomToken } from "agent-tap-to-approve/dist/crypto.js";
 
@@ -56,6 +56,14 @@ async function requestPresence(summary: string, action: unknown): Promise<boolea
     return false; // couldn't even send the push -- fail closed
   }
   const { decision } = await wait(10 * 60_000);
+
+  // ntfy's action buttons give no feedback of their own when tapped -- send a plain
+  // follow-up so the human actually sees "Approved"/"Denied" land, not just silence.
+  await publishConfirmation(
+    { baseUrl: "https://ntfy.sh", topic: NTFY_TOPIC },
+    { title: decision === "approved" ? "Approved ✅" : "Denied ❌", message: summary },
+  ).catch(() => {});
+
   return decision === "approved";
 }
 

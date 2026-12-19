@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { RequestStore } from './requests.js';
-import { publishApprovalRequest } from './ntfy.js';
+import { publishApprovalRequest, publishConfirmation } from './ntfy.js';
 import { startCallbackServer } from './callbackServer.js';
 import { verifyVerdict } from './crypto.js';
 import type { Config } from './config.js';
@@ -13,7 +13,7 @@ export function buildServer(config: Config) {
 
   const server = new McpServer({
     name: 'agent-tap-to-approve',
-    version: '0.1.0',
+    version: '0.1.2',
   });
 
   server.registerTool(
@@ -43,6 +43,16 @@ export function buildServer(config: Config) {
 
       const timeoutMs = (timeoutSeconds ? timeoutSeconds * 1000 : config.defaultTimeoutMs);
       const { decision, verdict, signature } = await wait(timeoutMs);
+
+      // ntfy's action buttons give no feedback of their own when tapped -- send a plain
+      // follow-up so the human actually sees "Approved"/"Denied" land, not just silence.
+      await publishConfirmation(
+        { baseUrl: config.ntfyBaseUrl, topic: config.ntfyTopic, authToken: config.ntfyAuthToken },
+        {
+          title: decision === 'approved' ? 'Approved ✅' : 'Denied ❌',
+          message: summary,
+        },
+      ).catch(() => {}); // best-effort -- never let a confirmation-push failure affect the real verdict
 
       return {
         content: [

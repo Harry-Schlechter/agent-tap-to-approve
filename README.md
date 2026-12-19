@@ -17,6 +17,7 @@ This tool gives agents a real one: before doing something consequential, the age
 3. Your phone — not the agent, not the server — sends the HTTP request when you tap. This is the actual trust boundary: a compromised agent process can't fire that request itself, because the tap has to happen on your device.
 4. The server verifies the token, seals a signed verdict (Ed25519) binding the request ID, the action's hash, and the decision, and returns it to the agent.
 5. If no tap arrives within the timeout (default 10 minutes), the request auto-denies. Nothing proceeds by default.
+6. ntfy's action buttons give no visual feedback of their own when tapped (no checkmark, no disabled state) — the notification just clears. Right after the tap resolves, a plain follow-up push ("Approved ✅" / "Denied ❌") is sent so you actually see the outcome land.
 
 The verdict is signed so it can be verified independently later (via the `verify_presence_verdict` tool) without needing to trust the server live. Verification confirms the server's key really signed that `(requestId, actionHash, decision)` tuple — it does not let a third party recompute `actionHash` from a raw action payload, since that requires the server's own HMAC secret. In practice, trust that the right action was gated still rests on trusting the host process that called `request_human_presence` in the first place.
 
