@@ -1,6 +1,6 @@
 {
   "name": "agent-tap-to-approve",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "MCP server that gates a consequential AI agent action behind a real human tapping a push notification on their phone -- works with any MCP-speaking agent.",
   "type": "module",
   "bin": {

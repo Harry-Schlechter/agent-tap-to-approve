@@ -44,7 +44,7 @@ startCallbackServer(store, CALLBACK_PORT);
 
 async function requestPresence(summary: string, action: unknown): Promise<boolean> {
   if (!NTFY_TOPIC) return false; // fail closed if misconfigured, never fail open
-  const { id, approveToken, denyToken, wait } = store.create(action);
+  const { id, approveToken, denyToken, wait } = store.create(action, 10 * 60_000);
   const approveUrl = `${CALLBACK_BASE_URL}/resolve/${id}/${encodeURIComponent(approveToken)}`;
   const denyUrl = `${CALLBACK_BASE_URL}/resolve/${id}/${encodeURIComponent(denyToken)}`;
   try {
@@ -55,7 +55,7 @@ async function requestPresence(summary: string, action: unknown): Promise<boolea
   } catch {
     return false; // couldn't even send the push -- fail closed
   }
-  const { decision } = await wait(10 * 60_000);
+  const { decision } = await wait();
 
   // ntfy's action buttons give no feedback of their own when tapped -- send a plain
   // follow-up so the human actually sees "Approved"/"Denied" land, not just silence.

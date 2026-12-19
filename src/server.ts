@@ -13,7 +13,7 @@ export function buildServer(config: Config) {
 
   const server = new McpServer({
     name: 'agent-tap-to-approve',
-    version: '0.1.2',
+    version: '0.2.0',
   });
 
   server.registerTool(
@@ -32,7 +32,8 @@ export function buildServer(config: Config) {
       },
     },
     async ({ summary, action, timeoutSeconds }) => {
-      const { id, approveToken, denyToken, wait } = store.create(action);
+      const timeoutMs = (timeoutSeconds ? timeoutSeconds * 1000 : config.defaultTimeoutMs);
+      const { id, approveToken, denyToken, wait } = store.create(action, timeoutMs);
       const approveUrl = `${config.callbackBaseUrl}/resolve/${id}/${encodeURIComponent(approveToken)}`;
       const denyUrl = `${config.callbackBaseUrl}/resolve/${id}/${encodeURIComponent(denyToken)}`;
 
@@ -41,8 +42,7 @@ export function buildServer(config: Config) {
         { title: 'Agent approval requested', message: summary, approveUrl, denyUrl },
       );
 
-      const timeoutMs = (timeoutSeconds ? timeoutSeconds * 1000 : config.defaultTimeoutMs);
-      const { decision, verdict, signature } = await wait(timeoutMs);
+      const { decision, verdict, signature } = await wait();
 
       // ntfy's action buttons give no feedback of their own when tapped -- send a plain
       // follow-up so the human actually sees "Approved"/"Denied" land, not just silence.

@@ -60,6 +60,7 @@ When you tap Approve/Deny, **your phone** sends an HTTP request directly to this
 | `ATTA_NTFY_AUTH_TOKEN` | no | — | ntfy access token, if your topic is protected |
 | `ATTA_CALLBACK_PORT` | no | `8787` | Port the callback server listens on |
 | `ATTA_DEFAULT_TIMEOUT_MS` | no | `600000` (10 min) | How long to wait for a tap before auto-denying |
+| `ATTA_DAEMON_API_PORT` | no | `8786` | Only used with `--daemon` (see below) — local HTTP API port for poll-based hook scripts |
 
 `ATTA_CALLBACK_BASE_URL`'s port must match `ATTA_CALLBACK_PORT` (e.g. `http://100.x.x.x:8787` with `ATTA_CALLBACK_PORT=8787`) — nothing validates this for you, so a mismatch just makes the Approve/Deny buttons point at the wrong port and silently fail to connect.
 
@@ -98,7 +99,58 @@ If you wire several distinct actions behind the gate (e.g. one tier for "any pur
 
 `request_human_presence` is a tool the agent *chooses* to call — which means a sufficiently broken or adversarially-prompted agent could simply not call it before doing the thing you wanted gated. For a stronger guarantee, enforce the gate in a `before_tool_call`-style hook on the host side (if your agent framework has one) so a specific action is intercepted and paused *regardless* of whether the agent decided to ask first.
 
-This repo's `src/requests.ts`, `src/ntfy.ts`, and `src/callbackServer.ts` are usable directly as a library (not just through the MCP server) for exactly this: import `RequestStore`, `publishApprovalRequest`, and `startCallbackServer` into your own hook code, construct one shared `RequestStore` when your host process starts, and call `store.create(action)` / `await wait(timeoutMs)` from inside the hook itself. See [`examples/openclaw-policy-hook.ts`](examples/openclaw-policy-hook.ts) for a real example gating specific domains in an agent's browser tool.
+This repo's `src/requests.ts`, `src/ntfy.ts`, and `src/callbackServer.ts` are usable directly as a library (not just through the MCP server) for exactly this: import `RequestStore`, `publishApprovalRequest`, and `startCallbackServer` into your own hook code, construct one shared `RequestStore` when your host process starts, and call `store.create(action, timeoutMs)` / `await wait()` from inside the hook itself. See [`examples/openclaw-policy-hook.ts`](examples/openclaw-policy-hook.ts) for a real example gating specific domains in an agent's browser tool, in a host (OpenClaw) that keeps a long-lived process you can hold a `RequestStore` in directly.
+
+### The exact enforcement boundary — read this before trusting it with anything real
+
+It is worth being precise about what this library can and cannot guarantee, because the honest answer is more specific than "the agent can't approve its own actions":
+
+- **What the library guarantees, and this has been adversarially tested** (forged signatures, racing the callback endpoint, replaying tokens, malformed input, config/network failures): it will never report a decision of `approved` unless the exact single-use random token — the one that only ever leaves the server inside the push notification body — was presented back to it. Every other path either returns `denied`, or throws/errors in a way callers are expected to treat as a failure to get approval, not as an approval.
+- **What the library cannot guarantee, by construction**: that the host actually stops the gated action when it gets back anything other than `approved`. The library can correctly refuse to say yes. It has no way to reach into your tool-call dispatcher and force it to actually not run the tool. That part is entirely the host integration's job — specifically:
+  1. **Coverage**: the gate only protects whatever you actually wire it to. If a compromised agent has another path to the same consequence that isn't hooked — a raw shell/exec tool, a different tool that reaches the same API, a CLI the hook doesn't intercept — it will take that path instead. Gate *every* route to the thing you're protecting, not just the first one you thought of. (OpenClaw's own example in this repo gates the `browser` tool *and* separately blocks `openclaw browser ...` via its exec tool, specifically because the first without the second would be a bypass.)
+  2. **Fail-safe on hook failure**: if your host framework treats an exception thrown inside the hook, or a hook that times out, as "allow" rather than "deny" — that is a bypass, and it lives entirely in the host's own hook-dispatch code, completely outside this library's reach. Know your host's specific behavior here. (Claude Code, for example, discards a command hook's output and falls through to its *normal* permission flow — not an automatic allow — if the hook exceeds its own configured timeout; see the Claude Code section below for why that still means you must enforce your own, shorter deadline inside the hook script itself.)
+  3. **Process death mid-wait**: if the process holding the pending request crashes or restarts while a tap is still outstanding, what happens to the tool call that was waiting on it depends entirely on your host's own process-supervision and retry behavior for an in-flight call whose hook vanished. This library fails closed in every scenario it controls; it cannot control what a *different* process does when the one talking to it disappears.
+
+None of this is a flaw to be fixed in a future version — it is the actual shape of the guarantee, true of this library and of any approval mechanism, regardless of how good its cryptography is. The strongest honest claim is: **this library will never lie and say a human approved something when one didn't.** Whether that correct "no" actually stops the action is a property of your host integration, not of this package.
+
+### Example: a Claude Code `PreToolUse` hook
+
+Unlike OpenClaw's always-running gateway process, Claude Code runs a **fresh, short-lived script process on every single matching tool call** — there's nothing to hold an in-process `RequestStore` across calls, and no persistent server to receive the phone's callback HTTP request between invocations. For hosts shaped like this, run the included daemon mode as one long-lived background process, and make the hook script itself a thin, stateless HTTP client against it:
+
+```bash
+# Start once, keep running (e.g. under a process manager, or just a background shell):
+ATTA_NTFY_TOPIC=yourname-agent-approvals-x7k2 \
+ATTA_CALLBACK_BASE_URL=http://100.x.x.x:8787 \
+  npx agent-tap-to-approve --daemon
+```
+
+The daemon exposes a small local HTTP API (`ATTA_DAEMON_API_PORT`, default `8786`) in front of the same `RequestStore`/callback server used everywhere else in this package — `POST /requests` to create a request (and publish the push), `GET /requests/:id` to poll its status (`pending` / `approved` / `denied`, with the signed verdict once settled).
+
+See [`examples/hooks/claude-code-hook.py`](examples/hooks/claude-code-hook.py) for a complete, runnable hook script against that API — tested end-to-end (create → real tap on the returned URL → poll resolves to `allow`; and separately, daemon unreachable → fails closed to `deny`). Wire it into `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "WebSearch|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/agent-tap-to-approve/examples/hooks/claude-code-hook.py",
+            "timeout": 600,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Two details that matter and are easy to get wrong by analogy with the OpenClaw example:
+- Claude Code's own default hook timeout (600s) **does not fail closed on its own** — a hook that times out has its output discarded and the call falls through to the normal permission flow, not to a denial. That's why the example script enforces its own deadline (540s, comfortably under 600) and always prints an explicit `deny` well before Claude Code's own timeout could matter. `"onFailure": "block"` in the config above is defense in depth for the one failure mode the script can't defend against itself — not running at all.
+- The `matcher` only gates the tool names you list. As above: gate every tool that can reach what you're protecting, not just the one you thought of first.
 
 ## Tools exposed
 

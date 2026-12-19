@@ -20,14 +20,25 @@ interface PendingRequest {
 /** Holds requests awaiting a tap. Each request's tokens are single-use: the first valid callback wins, every later one is ignored. */
 export class RequestStore {
   private requests = new Map<string, PendingRequest>();
+  // Settled outcomes are kept here briefly after resolution so a poll-based caller (one that
+  // never calls wait() itself -- e.g. a short-lived hook process re-invoked per poll) can still
+  // retrieve the result by id. Swept on a timer; resolveFromCallback's single-use guarantee is
+  // unaffected since that check only ever looks at `requests`, never this map.
+  private settledById = new Map<string, Settled>();
 
   constructor(
     private serverSecret: Buffer,
     private privateKeyPem: string,
   ) {}
 
-  /** Creates a pending request and returns everything needed to publish the notification and wait for a tap. */
-  create(action: unknown): { id: string; approveToken: string; denyToken: string; wait: (timeoutMs: number) => Promise<Settled> } {
+  /** Creates a pending request and returns everything needed to publish the notification and wait for a tap.
+   *  `timeoutMs` starts the request's one fail-closed expiry immediately -- independent of whether anyone
+   *  ever calls `wait()` -- so a poll-based caller (via getStatus) that never awaits in-process still gets
+   *  a correct deny once the deadline passes, not an indefinitely "pending" status. */
+  create(
+    action: unknown,
+    timeoutMs = 10 * 60_000,
+  ): { id: string; approveToken: string; denyToken: string; wait: () => Promise<Settled> } {
     const id = randomUUID();
     const approveToken = randomToken();
     const denyToken = randomToken();
@@ -43,23 +54,27 @@ export class RequestStore {
     };
     this.requests.set(id, record);
 
-    // A callback can land before wait() is ever called (e.g. in tests, or a very fast tap) --
-    // record.settled carries the result forward so wait() picks it up immediately rather than hanging.
-    const wait = (timeoutMs: number) =>
+    const expiryTimer = setTimeout(() => {
+      if (record.status !== 'pending') return;
+      record.status = 'expired';
+      this.requests.delete(id);
+      const settled = this.sealVerdict(id, hash, 'denied');
+      record.settled = settled;
+      this.rememberSettled(id, settled);
+      record.notify?.(settled);
+    }, timeoutMs);
+    expiryTimer.unref?.();
+    record.timer = expiryTimer;
+
+    // A callback (or the expiry above) can land before wait() is ever called -- record.settled
+    // carries the result forward so wait() picks it up immediately rather than hanging.
+    const wait = () =>
       new Promise<Settled>((resolvePromise) => {
         if (record.settled) {
           resolvePromise(record.settled);
           return;
         }
         record.notify = resolvePromise;
-        const timer = setTimeout(() => {
-          if (record.status !== 'pending') return;
-          record.status = 'expired';
-          this.requests.delete(id);
-          resolvePromise(this.sealVerdict(id, hash, 'denied'));
-        }, timeoutMs);
-        timer.unref?.();
-        record.timer = timer;
       });
 
     return { id, approveToken, denyToken, wait };
@@ -81,7 +96,20 @@ export class RequestStore {
     const settled = this.sealVerdict(id, record.actionHash, decision);
     record.settled = settled;
     record.notify?.(settled);
+    this.rememberSettled(id, settled);
     return true;
+  }
+
+  /** Non-blocking status check for a poll-based caller that never calls wait() itself. Returns
+   *  undefined for an id that is still pending, was cancelled, or has aged out of memory. */
+  getStatus(id: string): Settled | undefined {
+    return this.settledById.get(id);
+  }
+
+  private rememberSettled(id: string, settled: Settled, ttlMs = 10 * 60_000) {
+    this.settledById.set(id, settled);
+    const timer = setTimeout(() => this.settledById.delete(id), ttlMs);
+    timer.unref?.();
   }
 
   /** Cancels a still-pending request (e.g. the underlying tool call was itself aborted). A later callback for this id is ignored. */
