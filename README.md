@@ -154,6 +154,10 @@ Two details that matter and are easy to get wrong by analogy with the OpenClaw e
 - Claude Code's own default hook timeout (600s) **does not fail closed on its own** — a hook that times out has its output discarded and the call falls through to the normal permission flow, not to a denial. That's why the example script enforces its own deadline (540s, comfortably under 600) and always prints an explicit `deny` well before Claude Code's own timeout could matter. `"onFailure": "block"` in the config above is defense in depth for the one failure mode the script can't defend against itself — not running at all.
 - The `matcher` only gates the tool names you list. As above: gate every tool that can reach what you're protecting, not just the one you thought of first.
 
+## Other hosts
+
+The core library (MCP server, CLI, and `--daemon` HTTP mode) doesn't assume anything about OpenClaw or Claude Code specifically — any host that can run a pre-tool-call hook and make an HTTP call can use it. [Hermes Agent](https://hermes-agent.nousresearch.com/), for example, supports Python `pre_tool_call` hooks that could poll the daemon's `/requests`/`/requests/:id` API the same way the Claude Code hook does. Two things to get right if you build this: Hermes hooks default to a 30-second timeout *and fail open* on timeout or error (the call proceeds), so the hook needs its own shorter internal deadline and must explicitly return a `block` action rather than relying on any host default — unlike Claude Code's `onFailure: "block"` setting, there's no equivalent fail-closed knob to lean on. PRs adding a Hermes (or any other host's) integration under `examples/hooks/` are welcome.
+
 ## Tools exposed
 
 ### `request_human_presence`

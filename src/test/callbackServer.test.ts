@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateSigningKeyPair } from '../crypto.js';
 import { RequestStore } from '../requests.js';
-import { startCallbackServer } from '../callbackServer.js';
+import { startCallbackServer, startCallbackServerAsync } from '../callbackServer.js';
 
 function makeServer() {
   const { privateKeyPem } = generateSigningKeyPair();
@@ -46,5 +46,21 @@ test('a real approve token still resolves correctly through the live HTTP server
     assert.equal(decision, 'approved');
   } finally {
     server.close();
+  }
+});
+
+test('a port conflict rejects instead of crashing the process', async () => {
+  // Regression test: startCallbackServer had no 'error' listener, so EADDRINUSE was an uncaught
+  // exception that killed the whole Node process -- not just this one caller. Two instances
+  // bound to the same real port must fail gracefully (reject), never throw unhandled.
+  const { privateKeyPem } = generateSigningKeyPair();
+  const store = new RequestStore(Buffer.from('test-secret'), privateKeyPem);
+  const first = await startCallbackServerAsync(store, 0);
+  const address = first.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  try {
+    await assert.rejects(() => startCallbackServerAsync(store, port));
+  } finally {
+    first.close();
   }
 });

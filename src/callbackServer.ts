@@ -32,6 +32,24 @@ export function startCallbackServer(store: RequestStore, port: number): Server {
     // never take the whole process down.
     if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
   });
+  // A bind failure (EADDRINUSE, EACCES, ...) is an async 'error' event, not a synchronous throw --
+  // without a listener here, Node treats it as uncaught and crashes the whole process. Callers that
+  // care (e.g. to retry on a different port) can listen for 'error' on the returned server; callers
+  // that don't still get a server that fails safely instead of taking the host process down with it.
+  server.on('error', () => {});
   server.listen(port);
   return server;
+}
+
+/** Like startCallbackServer, but resolves only once actually listening, and rejects on bind failure
+ *  (EADDRINUSE, EACCES, ...) instead of leaving that as an unobservable background 'error' event. */
+export function startCallbackServerAsync(store: RequestStore, port: number): Promise<Server> {
+  return new Promise((resolve, reject) => {
+    const server = startCallbackServer(store, port);
+    server.once('error', reject);
+    server.once('listening', () => {
+      server.removeListener('error', reject);
+      resolve(server);
+    });
+  });
 }
